@@ -1,144 +1,146 @@
-# 桌面日历 · 桌面小摆件版
+# 桌面日历 · 飞书版
 
-把原来跑在浏览器里的「宠物日历」做成 Windows 桌面摆件：一只奶茶小宠物蹲在桌面右下角，
-不占任务栏、不挡桌面图标，点开是带农历和节气的月历，收起还是一只小宠物。
+在 [`../桌面日历`](../桌面日历) 的基础上分叉出来的一支：还是一只蹲在桌面右下角的小宠物，
+但日程可以从**飞书对话里自动抓**——别人派活、你自己说发布，带日期的句子会自动变成日历条目，
+并在月历里标出「飞书 · 群名 · 谁说的」。
 
-数据放在**本机 PostgreSQL**，桌面端通过本机接口读写——这样后期接飞书提醒时，
-把同一份后端搬到服务器、或者在本机挂定时任务，都不用动数据模型。
+和原版并行安装、互不干扰：独立端口、独立数据库、独立应用标识与进程名。
 
-## 三块东西
+## 和原版的区别
 
-| 部件 | 位置 | 说明 |
+| | 桌面日历（原版） | 桌面日历 · 飞书版 |
 |---|---|---|
-| 桌面摆件（Tauri 壳 + React UI） | 本目录 | 透明置顶窗口，只负责界面 |
-| 本地接口服务（Express） | `server\` | `http://127.0.0.1:3100`，接口契约同原妙搭版 |
-| 数据库（PostgreSQL 16） | `D:\database\MESPostgreSQL` | 独立库 `desktop_calendar`，不动 MES 那几套库 |
+| 端口 | `127.0.0.1:3100` | `127.0.0.1:3101` |
+| 数据库 | `desktop_calendar` | `desktop_calendar_feishu` |
+| 应用标识 | `com.hulin.desktopcalendar` | `com.hulin.desktopcalendar.feishu` |
+| 进程名 | `desktop-calendar.exe` | `desktop-calendar-feishu.exe` |
+| 后端启动 | 需自己挂计划任务 | **桌宠启动时自动拉起**（已监听就跳过） |
+| 日程来源 | 只有手动新建 | 手动新建 + 飞书对话 |
 
-## 怎么用
+## 抓取规则
 
-- **开机自启**：右键托盘图标 → 勾「开机自启」
-- **拖动**：按住宠物拖，窗口跟着走；松手就把位置记下来（`%APPDATA%\com.hulin.desktopcalendar\position.json`），下次开机还在原处
-- **展开/收起**：点宠物展开月历；`Esc`、右上角 `×`、或点桌面任意地方都会自动收起
-- **托盘菜单**：显示/隐藏、回到右下角、开机自启、退出（左键点图标也能显示/隐藏）
-- **点击穿透**：宠物以外的透明像素不挡鼠标，可以直接点桌面图标
+**别人说的**（要你确认才落库，避免把群公告当待办）
 
-## 让后端跟着开机（建议做一次）
-
-数据在本机 PostgreSQL 里，后端 `server` 得常驻，否则摆件读不到数据（面板会提示「本地服务可能没启动」）。
-桌面端自己不用管，点一次托盘里的「开机自启」即可；后端用计划任务拉起，以普通用户身份执行一次：
-
-```powershell
-schtasks /create /tn "桌面日历-本地服务" /tr "\"C:\Program Files\nodejs\node.exe\" \"D:\Program Files\豆包\桌面日历\server\index.js\"" /sc onlogon /rl limited /f
-```
-
-删掉：`schtasks /delete /tn "桌面日历-本地服务" /f`。手动起服务：双击 `server\start-server.cmd`。
-
-## 启动与开发
-
-```powershell
-# 1) 起后端（日常由开机任务自动拉起，手动起是这样）
-cd "D:\Program Files\豆包\桌面日历\server"; node index.js
-
-# 2) 起桌面端（开发模式，带热更新）
-cd "D:\Program Files\豆包\桌面日历"; .\build.cmd dev
-
-# 3) 打包
-cd "D:\Program Files\豆包\桌面日历"; .\build.cmd
-```
-
-产物：
-
-| 路径 | 说明 |
+| 出现 | 处理 |
 |---|---|
-| `src-tauri\target\release\desktop-calendar.exe` | 绿色版可执行文件 |
-| `src-tauri\target\release\bundle\nsis\*.exe` | 安装包（`npx tauri build` 带打包时生成） |
+| 日期 + `交给我 / 给我 / 发我 / 传我 / 给到` 等强词 | 进待确认队列 |
+| 日期 + `交付 / 上线 / 验收 / 提交` 等弱词 | 仅当**私聊**或句子里有「我」、且不超过 120 字，才进待确认队列 |
+| 你在该条消息上加 `Get` `OK` `👍` 类表情 | 确认，落成日程 |
+| 你回 `好的 / 好 / 可以 / ok / ok get` | 确认，落成日程（派活在更早窗口也能补上） |
 
-## 数据库
+**你自己说的**（直接落库）
 
-库名 `desktop_calendar`，账号 `calendar_app`（仅本机，密码在 `server\index.js` 里可改）。
+| 出现 | 处理 |
+|---|---|
+| 日期 + `发布 / 发版 / 上线 / 出包 / 交给你` 等 | 直接记一条 |
 
-```sql
-CREATE TABLE calendar_events (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id text NOT NULL DEFAULT 'local',
-  title varchar(200) NOT NULL,
-  content varchar(300),
-  image_url text,              -- 前端压到 1000px 的 data URL
-  event_date date NOT NULL,
-  done boolean NOT NULL DEFAULT false,
-  notified_days jsonb NOT NULL DEFAULT '[]'::jsonb,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now()
-);
+**通用约束**
+
+- 一个对话里一件事只记一条：`消息 ID` 唯一 → 同日「事项指纹」相似度 ≥0.62 → 与该日已有日程比对
+- 免打扰的群不扫；解析不出日期的不记
+- 待确认的派活 7 天没确认自动作废
+
+## 触发方式：不用你做任何额外操作
+
+不做定时全量轮询（太占内存）。桌宠每 500ms 问一次系统两件事：
+
+1. 前台窗口是不是飞书（按进程名 `feishu.exe` 判断）
+2. 你距上一次键鼠操作过了多久（`GetLastInputInfo`）
+
+**你在飞书里动过手（打字、点表情、点消息）→ 停手 ≥2.5 秒 → 距上次抓取 ≥25 秒**，才抓一次，
+范围是「最近 10 分钟 + 最活跃的 2 个会话」。单次约 3.7 秒，不在飞书里就完全不动作。
+抓到新日程时，宠物上方弹 6 秒提示（`飞书 · 已记入 12-14：…`）。
+
+## 取数原理
+
+用**你本人的用户身份只读**飞书，不建机器人。原因：机器人只能收到「它自己在的会话」，
+别人私聊你派活它永远收不到；群内全量消息还要申请敏感权限 `im:message.group_msg`。
+
+只读接口由 `lark-cli` 提供（`im +chat-list`、`im +chat-messages-list`），
+返回的消息、表情、发送人、会话名会经过 `server/feishu/rules.js` 判定后落库。
+写库只存标题 + `飞书 · 群名 · 谁说的` 来源标签 + 原消息链接，**不存消息全文**。
+
+## 安装与启动
+
+```powershell
+# 1) 依赖
+npm install
+cd server; npm install; cd ..
+
+# 2) 配置：复制模板后填真实值（该文件已被 .gitignore 忽略）
+Copy-Item server\local-config.json.example server\local-config.json
+#    pgPassword 填本机数据库密码
+#    feishu.larkCliPath  填 lark-cli.exe 的本机绝对路径
+#    feishu.myOpenId     填你自己的 open_id（lark-cli contact +get-user 可取）
+
+# 3) 建库（只需一次）
+#    CREATE ROLE calendar_app LOGIN PASSWORD '换成你自己的密码';
+#    CREATE DATABASE desktop_calendar_feishu OWNER calendar_app ENCODING 'UTF8';
+
+# 4) 一键起「后端 + 桌宠」
+.\启动-飞书版.cmd
+
+# 5) 重新打包
+.\build.cmd
 ```
 
-建库脚本（已执行过，重装时用）：
-
-```sql
-CREATE ROLE calendar_app LOGIN PASSWORD '换成你自己的密码';
-CREATE DATABASE desktop_calendar OWNER calendar_app ENCODING 'UTF8';
-```
-
-密码不要写死在代码里：复制 `server/local-config.json.example` 为
-`server/local-config.json`（已被 `.gitignore` 忽略），把 `pgPassword` 填成实际密码；
-也可以用环境变量 `PGPASSWORD` 覆盖。
-
-备份：`pg_dump -U calendar_app -d desktop_calendar > calendar.sql`。
-删除日历数据：`DROP DATABASE desktop_calendar;` 不影响 MES 的 `mes_*` 库。
+**开机自启**：桌宠每次启动都会把自己写进 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
+（值名 `DesktopCalendarFeishu`，路径是当前 exe），并顺手检查 3101 端口——没起就把后端拉起来
+（优先用 `C:\Program Files\nodejs\node.exe`，不弹黑框）。所以开机只会有一个桌宠，后端跟着来。
 
 ## 接口
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/calendar/events?year=&month=&scope=all\|done\|undone` | 月视图列表 |
+| GET | `/api/calendar/events?year=&month=&scope=` | 月视图列表（含 `source`/`feishu*` 字段） |
 | GET | `/api/calendar/pending-summary` | 未完成总数（决定小饭团数量） |
-| POST | `/api/calendar/events` | 新建 |
-| PATCH | `/api/calendar/events/:id` | 修改（含 done） |
-| DELETE | `/api/calendar/events/:id` | 删除 |
+| POST / PATCH / DELETE | `/api/calendar/events[/:id]` | 新建 / 修改 / 删除 |
+| POST | `/api/feishu/pull` | 触发一次抓取（body: `trigger`、`lookbackMinutes`、`maxChats`） |
+| GET | `/api/feishu/status` | 待确认条数 + 飞书日程总数 |
 | GET | `/api/health` | 健康检查 |
 
-字段与 `src/types.ts` 一致（camelCase），与妙搭版的 `/api/calendar/*` 完全对齐。
+## 数据表
+
+`calendar_events` 在原表上加了飞书来源列：`source`、`feishu_message_id`（唯一索引，同一条消息只入一次）、
+`feishu_chat_id`、`feishu_chat_name`、`feishu_sender`、`feishu_link`、`fingerprint`。
+
+`feishu_pending`：待确认队列，存派活原文、解析出的日期、标题、来源，确认后置 `confirmed`，
+7 天未确认置 `expired`。
 
 ## 目录结构
 
 ```
 src/
-  app.tsx                     摆件壳：收起/展开、窗口尺寸、点穿开关、失焦收起
-  components/pet/             PetDock、奶茶/电饭煲/饭团 SVG、二十四节气换装
-  components/calendar/        CalendarPanel、MonthGrid、DayDetail、EventForm
-  components/ui/              shadcn 基础组件
-  api/calendar/index.ts       React Query hooks → 调 127.0.0.1:3100
-  lib/window.ts               窗口尺寸/位置、拖动、可点区域上报
+  lib/feishuWatcher.ts        零操作触发：前台判断 + 空闲判断 + 抓取节流
+  components/pet/PetDock.tsx  桌宠：待办饭团、抓取提示、关闭按钮
+  components/calendar/        MonthGrid 带「飞书」标、DayDetail 带来源徽标与「打开原消息」
 server/
-  index.js                    Express + pg，启动时自动建表
-  start-server.cmd            手动起服务
-src-tauri/
-  src/main.rs                 透明置顶窗口、托盘、点穿轮询、位置记忆（读写 position.json）
-  tauri.conf.json             窗口与打包配置
-assets/
-  预览-桌面摆件.png / 预览-展开月历.png   实机效果
+  index.js                    Express + pg，建表、日历接口、/api/feishu/*
+  feishu/rules.js             日期解析、句式判定、确认判定、标题清洗、事项指纹、来源标签
+  feishu/rules.test.mjs       46 条断言：node server\feishu\rules.test.mjs
+  feishu/cli.js               lark-cli 封装（剥 warning 行、只读）
+  feishu/pull.js              一次「拉取 → 判定 → 落库」，含三层去重
+  feishu/scan.js              只读 dry-run，输出报告不写库
+src-tauri/src/main.rs         Tauri 壳 + window_activity（前台/空闲）+ open_link + 后端自启
 ```
-
-## 后期接飞书提醒怎么走
-
-1. 后端已经在库里留了 `notified_days jsonb`，逻辑按原版来：到期前 5/3/1 天查未完成日程。
-2. 把 `server\` 搬到常开的机器（本机也行，但要 24 小时开机），加一个每天 08:30 的定时任务。
-3. 用 `@larksuiteoapi/node-sdk` 发消息（zip 里的 `calendar.automation.ts` 有现成写法可抄），
-   把 `user_id` 换成飞书 `open_id`。
 
 ## 已知限制
 
-1. **提醒未实现**：当前只有数据模型，没有定时发送。
-2. **本机单实例**：换电脑要迁 `desktop_calendar` 库。
-3. **接口无鉴权**：只监听 `127.0.0.1`，别把 3100 端口暴露到外网。
-4. 透明窗口依赖 WebView2（本机 158.x）；远程桌面里颜色可能发灰。
-5. 后端没起来时摆件仍会显示，点开月历会提示「读不到日程」——不是丢数据。
-6. 没做安装包：整个 `桌面日历` 文件夹可以整体搬走/备份，换机器记得同时迁库。
+1. **只读**：不会以你的名义发任何消息，只读会话与表情。
+2. **依赖 lark-cli 登录态**：登录过期后抓取会静默失败，需要重新登录 CLI。
+3. **表情确认有时效**：只在「最近 10 分钟」窗口内能看到消息上的表情；更早的表情不会补抓。
+4. **弱词可能漏**：私聊里没有「我」、又超过 120 字的派活会被当成公告跳过。
+5. **单机单实例**：换电脑要同时迁 `desktop_calendar_feishu` 库和 `local-config.json`。
+6. **接口无鉴权**：只监听 `127.0.0.1`，不要把 3101 暴露到外网。
 
-## 环境备忘（重装系统时看）
+## 版本
 
-1. VS 2026 只装了编译器没装 C++ 运行库，`link.exe` 报 `LNK1104: 无法打开 msvcrt.lib`。
-   补装组件 `Microsoft.VisualStudio.Component.VC.Tools.x86.x64` 后正常。
-2. rustup 在本机无法创建 shim 硬链接（安全软件拦截，os error 183），
-   `%CARGO_HOME%\bin` 里没有 `cargo.exe`。`build.cmd` 直接指向工具链 bin 目录：
-   `D:\Program Files\Rust\rustup\toolchains\stable-x86_64-pc-windows-msvc\bin`。
+- 目录名不带版本号（`<底座>-<联动对象>`），版本落在 `package.json` / `Cargo.toml` 和 git tag
+- tag 规范：`<形态>-v<语义版本>`，例如 `feishu-v0.1.0`、`local-v0.3.4`
+- 改动历史见 [`版本记录.md`](./版本记录.md)
+
+## 隐私
+
+- 真实数据库口令、`open_id`、`lark-cli` 路径只写在本机 `server/local-config.json`（已 gitignore）
+- 仓库里只有 `local-config.json.example` 模板，值是占位符
+- 文档与测试用例里的群名、姓名、账号 ID 一律用示例值；dry-run 报告与运行日志不入库
