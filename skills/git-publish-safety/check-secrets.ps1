@@ -7,6 +7,7 @@ $fail = 0
 
 function Ok($msg) { Write-Host "PASS  $msg" -ForegroundColor Green }
 function Bad($msg) { Write-Host "FAIL  $msg" -ForegroundColor Red; $script:fail++ }
+function Warn($msg) { Write-Host "WARN  $msg" -ForegroundColor Yellow }
 
 if (-not (Test-Path '.git')) { Write-Host "不是 git 仓库根目录" -ForegroundColor Red; exit 2 }
 
@@ -86,6 +87,34 @@ $big = git diff --cached --name-only --diff-filter=ACM | Where-Object { Test-Pat
 }
 if ($big) { $big | ForEach-Object { Bad "大文件 $($_.Path)（$($_.MB)MB），考虑不入库" } }
 else { Ok "无 >5MB 的文件" }
+
+Write-Host "`n== 7. 脱敏：真实标识与内部信息 =="
+# 公开仓库里不允许出现真实账号标识、本机路径、真实会话名/同事名
+$ids = @{
+    '飞书 open_id'   = 'ou_[0-9a-f]{20,}'
+    '飞书 chat_id'   = 'oc_[0-9a-f]{20,}'
+    '飞书 union_id'  = 'on_[0-9a-f]{20,}'
+    'tenant_key'     = 'tenant_key\s*[:=]\s*[''"]?[0-9a-zA-Z]{8,}'
+    '本机用户名路径' = 'Users[\\/][A-Za-z0-9._-]+[\\/]'
+    '手机号'         = '(?<!\d)1[3-9]\d{9}(?!\d)'
+}
+if (-not $added) { Ok "无暂存改动可扫（脱敏）" }
+else {
+    foreach ($name in $ids.Keys) {
+        $hits = $added | Where-Object { $_ -match $ids[$name] }
+        if ($hits) {
+            Bad "疑似真实$name（$($hits.Count) 处），换成占位符再提交"
+            $hits | Select-Object -First 3 | ForEach-Object { Write-Host "      $($_.Trim())" -ForegroundColor DarkYellow }
+        } else { Ok "无真实$name" }
+    }
+
+    # 来源标签里常带真实群名和同事姓名，机器判不了，只能提示人工过一遍
+    $labels = $added | Where-Object { $_ -match '飞书\s*·\s*\S' } | Select-Object -First 5
+    if ($labels) {
+        Warn "发现 $($labels.Count)+ 处「飞书 · xxx」形式文本，确认群名/姓名已换成示例（如 某项目对接群 / 张三）"
+        $labels | ForEach-Object { Write-Host "      $($_.Trim())" -ForegroundColor DarkYellow }
+    }
+}
 
 Write-Host ""
 if ($fail -eq 0) { Write-Host "全部通过，可以提交。" -ForegroundColor Green; exit 0 }
