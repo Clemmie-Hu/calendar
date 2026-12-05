@@ -1,0 +1,18 @@
+{
+  "appPort": 3101,
+  "pgHost": "127.0.0.1",
+  "pgPort": 5432,
+  "pgDatabase": "desktop_calendar_feishu",
+  "pgUser": "calendar_app",
+  "pgPassword": "换成你自己的数据库密码",
+  "feishu": {
+    "enabled": true,
+    "provider": "cli",
+    "larkCliPath": "换成 lark-cli.exe 的本机绝对路径",
+    "myOpenId": "ou_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "lookbackDays": 3,
+    "maxChats": 30,
+    "intervalSeconds": 90,
+    "chats": []
+  }
+}

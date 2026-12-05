@@ -1,0 +1,16 @@
+{
+  "name": "desktop-calendar-server",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "桌面日历本地后端：Express + PostgreSQL，接口契约与原妙搭 NestJS 版一致",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "pg": "^8.13.1"
+  }
+}

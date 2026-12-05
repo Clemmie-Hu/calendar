@@ -1,0 +1,7 @@
+# 本目录的额外忽略规则（父仓库 .gitignore 之上）
+
+# 运行日志：含真实群名、会话 id
+server/logs/
+
+# dry-run 报告：含真实消息原文、同事姓名
+dry-run-结果.md
