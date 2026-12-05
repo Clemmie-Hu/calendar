@@ -98,6 +98,13 @@ export const startWindowDrag = async (): Promise<void> => {
   }
 };
 
+/** 正在手动拖动时，别让命中区域的心跳把窗口切成点穿 */
+let dragActive = false;
+export const setDragActive = (active: boolean): void => {
+  dragActive = active;
+};
+export const isDragActive = (): boolean => dragActive;
+
 export interface HitRegion {
   x: number;
   y: number;

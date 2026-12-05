@@ -24,6 +24,8 @@ struct HitState {
     enabled: bool,
     /// 当前是否已点穿，避免每帧都调用系统 API
     ignoring: bool,
+    /// 正在用手拖窗口：此时绝不点穿
+    dragging: bool,
 }
 
 impl Default for HitState {
@@ -32,6 +34,7 @@ impl Default for HitState {
             region: None,
             enabled: false,
             ignoring: false,
+            dragging: false,
         }
     }
 }
@@ -52,6 +55,108 @@ fn set_hit_region(
             height,
         });
     }
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    app.exit(0);
+}
+
+#[repr(C)]
+struct CursorPoint {
+    x: i32,
+    y: i32,
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn GetCursorPos(point: *mut CursorPoint) -> i32;
+    fn GetAsyncKeyState(vk: i32) -> i16;
+    fn SetWindowPos(
+        hwnd: isize,
+        insert_after: isize,
+        x: i32,
+        y: i32,
+        cx: i32,
+        cy: i32,
+        flags: u32,
+    ) -> i32;
+}
+
+const VK_LBUTTON: i32 = 0x01;
+const SWP_NOSIZE: u32 = 0x0001;
+const SWP_NOZORDER: u32 = 0x0004;
+const SWP_NOACTIVATE: u32 = 0x0010;
+
+/// 按住宠物拖窗口：由 Rust 每 8ms 读一次真实光标位置并移动窗口，
+/// 不依赖 WebView 的 pointermove（窗口跟着鼠标走时页面坐标基本不变，很容易失灵）
+#[tauri::command]
+fn start_drag(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    begin_drag(&app, &window)
+}
+
+/// 真正的跟手拖动实现：命令和轮询线程都走这里
+fn begin_drag(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
+    let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+    let hwnd = hwnd.0 as isize;
+    let position = window.outer_position().map_err(|error| error.to_string())?;
+    let mut cursor = CursorPoint { x: 0, y: 0 };
+    if unsafe { GetCursorPos(&mut cursor) } == 0 {
+        return Err("读不到鼠标位置".into());
+    }
+    let offset_x = cursor.x - position.x;
+    let offset_y = cursor.y - position.y;
+    let press_x = cursor.x;
+    let press_y = cursor.y;
+
+    if let Ok(mut guard) = app.state::<Mutex<HitState>>().lock() {
+        if guard.dragging {
+            return Ok(());
+        }
+        guard.dragging = true;
+    }
+    let _ = window.set_ignore_cursor_events(false);
+
+    let handle = app.clone();
+    thread::spawn(move || {
+        // 先等光标真的动了 3px 再挪窗口，避免手抖把「单击」判成拖动
+        let mut moved = false;
+        loop {
+            let mut point = CursorPoint { x: 0, y: 0 };
+            if unsafe { GetCursorPos(&mut point) } == 0 {
+                break;
+            }
+            if unsafe { GetAsyncKeyState(VK_LBUTTON) } >= 0 {
+                break;
+            }
+            if !moved {
+                let dx = (point.x - press_x) as i64;
+                let dy = (point.y - press_y) as i64;
+                if dx * dx + dy * dy < 9 {
+                    thread::sleep(Duration::from_millis(8));
+                    continue;
+                }
+                moved = true;
+            }
+            unsafe {
+                SetWindowPos(
+                    hwnd,
+                    0,
+                    point.x - offset_x,
+                    point.y - offset_y,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+            thread::sleep(Duration::from_millis(8));
+        }
+        if let Ok(mut guard) = handle.state::<Mutex<HitState>>().lock() {
+            guard.dragging = false;
+        }
+    });
+
+    Ok(())
 }
 
 #[tauri::command]
@@ -143,46 +248,59 @@ fn toggle_visibility(window: &WebviewWindow) {
     }
 }
 
-/// 光标轮询：鼠标不在宠物身上时让窗口对鼠标透明，摆件不会挡住桌面图标
+/// 光标轮询：鼠标不在宠物身上时让窗口对鼠标透明，摆件不会挡住桌面图标；
+/// 顺带在宠物身上按下鼠标左键时直接发起拖动（不依赖 WebView 的 pointerdown，
+/// 窗口第一次被点只是激活、页面收不到事件，靠 JS 会「拖不动」）
 fn spawn_hit_test(app: AppHandle) {
-    thread::spawn(move || loop {
-        thread::sleep(Duration::from_millis(90));
+    thread::spawn(move || {
+        let mut last_pressed = false;
+        loop {
+            thread::sleep(Duration::from_millis(60));
 
-        let Some(window) = app.get_webview_window("main") else {
-            continue;
-        };
-        let state = app.state::<Mutex<HitState>>();
-        let (enabled, region, ignoring) = {
-            match state.lock() {
-                Ok(guard) => (guard.enabled, guard.region, guard.ignoring),
-                Err(_) => continue,
-            }
-        };
+            let Some(window) = app.get_webview_window("main") else {
+                continue;
+            };
+            let state = app.state::<Mutex<HitState>>();
+            let (enabled, region, ignoring, dragging) = {
+                match state.lock() {
+                    Ok(guard) => (guard.enabled, guard.region, guard.ignoring, guard.dragging),
+                    Err(_) => continue,
+                }
+            };
 
-        let should_ignore = enabled
-            && match (
+            let mut inside = false;
+            let mut known = false;
+            if let (Some(region), Ok(cursor), Ok(position), Ok(scale)) = (
                 region,
                 app.cursor_position(),
                 window.inner_position(),
                 window.scale_factor(),
             ) {
-                (Some(region), Ok(cursor), Ok(position), Ok(scale)) => {
+                if region.width >= 2.0 && region.height >= 2.0 {
+                    known = true;
                     let left = position.x as f64 + region.x * scale;
                     let top = position.y as f64 + region.y * scale;
                     let right = left + region.width * scale;
                     let bottom = top + region.height * scale;
-                    let inside = cursor.x >= left
+                    inside = cursor.x >= left
                         && cursor.x <= right
                         && cursor.y >= top
                         && cursor.y <= bottom;
-                    !inside
                 }
-                _ => false,
-            };
+            }
 
-        if should_ignore != ignoring && window.set_ignore_cursor_events(should_ignore).is_ok() {
-            if let Ok(mut guard) = state.lock() {
-                guard.ignoring = should_ignore;
+            let pressed = unsafe { GetAsyncKeyState(VK_LBUTTON) } < 0;
+            if pressed && !last_pressed && known && inside && enabled && !dragging {
+                let _ = begin_drag(&app, &window);
+            }
+            last_pressed = pressed;
+
+            let should_ignore = !dragging && enabled && known && !inside;
+
+            if should_ignore != ignoring && window.set_ignore_cursor_events(should_ignore).is_ok() {
+                if let Ok(mut guard) = state.lock() {
+                    guard.ignoring = should_ignore;
+                }
             }
         }
     });
@@ -254,7 +372,9 @@ fn main() {
         .manage(Mutex::new(HitState::default()))
         .invoke_handler(tauri::generate_handler![
             set_hit_region,
-            set_click_through_enabled
+            set_click_through_enabled,
+            start_drag,
+            quit_app
         ])
         .setup(|app| {
             let handle = app.handle().clone();

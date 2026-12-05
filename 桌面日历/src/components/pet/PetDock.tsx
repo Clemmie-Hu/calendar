@@ -1,11 +1,13 @@
 import React, { useRef, useState } from 'react';
 import { useAutoAnimate } from '@formkit/auto-animate/react';
+import { X } from 'lucide-react';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { invoke } from '@tauri-apps/api/core';
 import BubbleTeaSvg from '@/components/pet/BubbleTeaSvg';
 import OnigiriSvg from '@/components/pet/OnigiriSvg';
 import RiceCookerSvg from '@/components/pet/RiceCookerSvg';
 import { getTodayOutfit, type PetOutfit } from '@/components/pet/wardrobe';
 import { usePendingEvents } from '@/api/calendar';
-import { startWindowDrag } from '@/lib/window';
 import { logger } from '@/lib/logger';
 
 const MAX_SMALL_ONIGIRI: number = 5;
@@ -71,53 +73,58 @@ const PetDock: React.FC<PetDockProps> = ({ onOpen }) => {
   const [smallsRef] = useAutoAnimate({ duration: 250, easing: 'ease-in-out' });
   const { data: pendingCount } = usePendingEvents();
 
-  const dragOrigin = useRef<{ x: number; y: number } | null>(null);
-  const dragged = useRef<boolean>(false);
+  const startPos = useRef<{ x: number; y: number } | null>(null);
 
   const count: number = pendingCount ?? 0;
   const visibleSmall: number = Math.min(count, MAX_SMALL_ONIGIRI);
   const overflow: number = count - visibleSmall;
 
-  const handlePointerDown = (event: React.PointerEvent): void => {
+  // 按下就交给 Rust 去跟手拖窗口；这里只留一个起点，用来区分「拖」和「点」
+  const handlePointerDown = (event: React.PointerEvent<HTMLButtonElement>): void => {
     if (event.button !== 0) return;
-    dragOrigin.current = { x: event.clientX, y: event.clientY };
-    dragged.current = false;
+    void getCurrentWindow()
+      .outerPosition()
+      .then((position) => {
+        startPos.current = { x: position.x, y: position.y };
+      })
+      .catch(() => {
+        startPos.current = null;
+      });
+    void invoke('start_drag').catch((error) => logger.warn('拖动失败', error));
   };
 
-  const handlePointerMove = (event: React.PointerEvent): void => {
-    const origin = dragOrigin.current;
-    if (!origin || dragged.current) return;
-    const distance = Math.hypot(
-      event.clientX - origin.x,
-      event.clientY - origin.y,
-    );
-    if (distance > 5) {
-      dragged.current = true;
-      void startWindowDrag();
-      window.setTimeout(() => {
-        dragged.current = false;
-      }, 1000);
+  const handleClick = async (): Promise<void> => {
+    const origin = startPos.current;
+    startPos.current = null;
+    if (origin) {
+      try {
+        const now = await getCurrentWindow().outerPosition();
+        if (Math.hypot(now.x - origin.x, now.y - origin.y) > 4) {
+          logger.info('拖动完成');
+          return;
+        }
+      } catch {
+        /* 读不到位置就当没拖过 */
+      }
     }
-  };
-
-  const handleClick = (): void => {
-    if (dragged.current) return;
     logger.info('展开日历', outfit.name, count);
     onOpen();
+  };
+
+  const handleQuit = (): void => {
+    void invoke('quit_app');
   };
 
   return (
     <>
       <style>{PET_STYLES}</style>
-      <div className="absolute right-1 bottom-1 z-50 select-none">
+      <div id="pet-hotspot" className="group absolute right-1 bottom-1 z-50 select-none">
         <button
           type="button"
-          id="pet-hotspot"
           className={PET_BASE_CLASS}
           aria-label={count > 0 ? `打开日历，${count} 件未完成` : '打开日历'}
           title={`今日穿着：${outfit.name}（拖动可换位置）`}
           onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
           onClick={handleClick}
         >
           {visibleSmall > 0 && (
@@ -153,6 +160,16 @@ const PetDock: React.FC<PetDockProps> = ({ onOpen }) => {
               className="pet-float h-[100px] w-[100px]"
             />
           )}
+        </button>
+        <button
+          type="button"
+          id="pet-close"
+          aria-label="关闭桌宠"
+          title="关闭桌宠"
+          onClick={handleQuit}
+          className="absolute top-0 right-0 z-10 grid h-[18px] w-[18px] place-items-center rounded-full border border-border bg-card/95 text-muted-foreground opacity-0 shadow-sm transition-opacity group-hover:opacity-100 hover:text-destructive"
+        >
+          <X className="h-3 w-3" />
         </button>
       </div>
     </>
