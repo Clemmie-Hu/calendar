@@ -97,6 +97,8 @@ extern "system" {
     fn CloseHandle(handle: isize) -> i32;
     fn QueryFullProcessImageNameW(handle: isize, flags: u32, buffer: *mut u16, size: *mut u32) -> i32;
     fn GetTickCount() -> u32;
+    fn CreateMutexW(attributes: *const u8, owner: i32, name: *const u16) -> isize;
+    fn GetLastError() -> u32;
 }
 
 #[link(name = "user32")]
@@ -519,7 +521,22 @@ fn register_autostart() {
     let _ = command.status();
 }
 
+/// 只能有一个桌宠：再双击一次也不会多出一只叠在上面
+/// 用命名互斥量判断，句柄故意不关闭——进程活着就一直持有，退出时系统自动释放
+fn already_running() -> bool {
+    const ERROR_ALREADY_EXISTS: u32 = 183;
+    let mut name: Vec<u16> = "Local\\DesktopCalendarFeishu".encode_utf16().collect();
+    name.push(0);
+    unsafe {
+        let _handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+        GetLastError() == ERROR_ALREADY_EXISTS
+    }
+}
+
 fn main() {
+    if already_running() {
+        return; // 已经有一只了，安静退出，不弹窗、不抢窗口
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,

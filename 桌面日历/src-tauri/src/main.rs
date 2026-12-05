@@ -83,6 +83,24 @@ extern "system" {
     ) -> i32;
 }
 
+#[link(name = "kernel32")]
+extern "system" {
+    fn CreateMutexW(attributes: *const u8, owner: i32, name: *const u16) -> isize;
+    fn GetLastError() -> u32;
+}
+
+/// 只能有一只桌宠：重复双击也不会多出一只叠在同一个位置
+/// 句柄故意不关闭，进程活着就持有，退出时系统自动释放
+fn already_running() -> bool {
+    const ERROR_ALREADY_EXISTS: u32 = 183;
+    let mut name: Vec<u16> = "Local\\DesktopCalendar".encode_utf16().collect();
+    name.push(0);
+    unsafe {
+        let _handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+        GetLastError() == ERROR_ALREADY_EXISTS
+    }
+}
+
 const VK_LBUTTON: i32 = 0x01;
 const SWP_NOSIZE: u32 = 0x0001;
 const SWP_NOZORDER: u32 = 0x0004;
@@ -364,6 +382,9 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn main() {
+    if already_running() {
+        return; // 已经有一只了，安静退出
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
