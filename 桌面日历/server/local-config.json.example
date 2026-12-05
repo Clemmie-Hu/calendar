@@ -1,0 +1,7 @@
+{
+  "pgHost": "127.0.0.1",
+  "pgPort": 5432,
+  "pgDatabase": "desktop_calendar",
+  "pgUser": "calendar_app",
+  "pgPassword": "换成你自己的数据库密码"
+}

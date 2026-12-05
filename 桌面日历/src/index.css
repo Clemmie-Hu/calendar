@@ -1,0 +1,77 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import './theme.css';
+
+/* 桌面摆件：整页透明，只有卡片和宠物本身有底色 */
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background: transparent;
+  overflow: hidden;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* 本地字体兜底（应用离线运行，不引外链字体） */
+:root {
+  --font-sans: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', -apple-system,
+    'Segoe UI', sans-serif;
+  --font-serif: 'Ma Shan Zheng', 'STKaiti', 'KaiTi', 'PingFang SC',
+    'Microsoft YaHei', serif;
+  --font-mono: 'DM Sans', 'Consolas', monospace;
+}
+
+.tnum {
+  font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono);
+}
+.font-display {
+  font-family: var(--font-serif);
+  letter-spacing: 0.05em;
+}
+.lucide {
+  stroke-width: 2px;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.rise {
+  animation: rise 0.35s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+@keyframes pet-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+.pet-float {
+  animation: pet-float 3s ease-in-out infinite;
+}
+
+/* 摆件形态：宠物外壳可拖动 */
+.drag-handle {
+  -webkit-app-region: drag;
+}
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rise,
+  .pet-float {
+    animation: none;
+  }
+}
