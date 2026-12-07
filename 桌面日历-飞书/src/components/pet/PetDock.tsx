@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useAutoAnimate } from '@formkit/auto-animate/react';
 import { X } from 'lucide-react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { invoke } from '@tauri-apps/api/core';
@@ -15,8 +14,6 @@ import {
 } from '@/api/calendar';
 import { startFeishuWatcher } from '@/lib/feishuWatcher';
 import { logger } from '@/lib/logger';
-
-const MAX_SMALL_ONIGIRI: number = 5;
 
 const PET_BASE_CLASS: string =
   'pet-button flex items-end gap-2 rounded-3xl p-1 ' +
@@ -76,7 +73,6 @@ export interface PetDockProps {
 const PetDock: React.FC<PetDockProps> = ({ onOpen }) => {
   const [outfit] = useState<PetOutfit>(() => getTodayOutfit(new Date()));
   const [weekend] = useState<boolean>(() => isWeekend(new Date()));
-  const [smallsRef] = useAutoAnimate({ duration: 250, easing: 'ease-in-out' });
   const { data: pendingCount } = usePendingEvents();
   const queryClient = useQueryClient();
   const [toast, setToast] = useState<string | null>(null);
@@ -107,8 +103,6 @@ const PetDock: React.FC<PetDockProps> = ({ onOpen }) => {
   const startPos = useRef<{ x: number; y: number } | null>(null);
 
   const count: number = pendingCount ?? 0;
-  const visibleSmall: number = Math.min(count, MAX_SMALL_ONIGIRI);
-  const overflow: number = count - visibleSmall;
 
   // 按下就交给 Rust 去跟手拖窗口；这里只留一个起点，用来区分「拖」和「点」
   const handlePointerDown = (event: React.PointerEvent<HTMLButtonElement>): void => {
@@ -159,28 +153,23 @@ const PetDock: React.FC<PetDockProps> = ({ onOpen }) => {
           type="button"
           className={PET_BASE_CLASS}
           aria-label={count > 0 ? `打开日历，${count} 件未完成` : '打开日历'}
-          title={`今日穿着：${outfit.name}（拖动可换位置）`}
+          title={
+            count > 0
+              ? `今日穿着：${outfit.name}；还有 ${count} 件未完成（拖动可换位置）`
+              : `今日穿着：${outfit.name}（拖动可换位置）`
+          }
           onPointerDown={handlePointerDown}
           onClick={handleClick}
         >
-          {visibleSmall > 0 && (
-            <div ref={smallsRef} className="relative flex items-end gap-1 pr-1">
-              {Array.from({ length: visibleSmall }, (_value, index) => (
-                <span
-                  key={index}
-                  aria-hidden="true"
-                  className={index % 2 === 0 ? '-translate-y-1.5' : undefined}
-                >
-                  <OnigiriSvg
-                    variant="done"
-                    className="pet-float h-9 w-9"
-                    style={{ animationDelay: `${index * -0.55}s` }}
-                  />
-                </span>
-              ))}
-              {overflow > 0 && (
-                <span className="absolute -top-3 right-0 rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground shadow-sm">
-                  +{overflow}
+          {count > 0 && (
+            <div
+              className="pet-float relative flex items-end pr-1"
+              style={{ animationDelay: '-0.55s' }}
+            >
+              <OnigiriSvg variant="done" className="h-9 w-9" />
+              {count >= 2 && (
+                <span className="absolute -top-2.5 -right-1 min-w-[18px] rounded-full bg-red-500 px-1 py-[1px] text-center text-[10px] font-semibold leading-[14px] text-white shadow-sm">
+                  +{count}
                 </span>
               )}
             </div>
