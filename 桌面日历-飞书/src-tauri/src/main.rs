@@ -421,14 +421,12 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 }
             }
             "autostart" => {
-                use tauri_plugin_autostart::ManagerExt;
-                let manager = app.autolaunch();
-                let enabled = manager.is_enabled().unwrap_or(false);
-                let _ = if enabled {
-                    manager.disable()
+                // 只操作自己的 HKCU 项，避免再和插件的 HKLM 项各写一条、设置里出现两个同名启动项
+                if autostart_enabled() {
+                    remove_autostart();
                 } else {
-                    manager.enable()
-                };
+                    register_autostart();
+                }
             }
             "quit" => app.exit(0),
             _ => {}
@@ -514,6 +512,35 @@ fn register_autostart() {
         "REG_SZ",
         "/d",
         &value,
+        "/f",
+    ]);
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
+    let _ = command.status();
+}
+
+/// 查自启项是否已经登记（只认自己的 HKCU 项）
+fn autostart_enabled() -> bool {
+    let mut command = Command::new("reg");
+    command.args([
+        "query",
+        r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+        "/v",
+        "DesktopCalendarFeishu",
+    ]);
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
+    command.status().map(|s| s.success()).unwrap_or(false)
+}
+
+/// 取消自启：删掉自己的 HKCU 项
+fn remove_autostart() {
+    let mut command = Command::new("reg");
+    command.args([
+        "delete",
+        r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+        "/v",
+        "DesktopCalendarFeishu",
         "/f",
     ]);
     #[cfg(windows)]
