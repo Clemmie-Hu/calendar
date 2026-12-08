@@ -99,6 +99,35 @@ extern "system" {
     fn GetTickCount() -> u32;
     fn CreateMutexW(attributes: *const u8, owner: i32, name: *const u16) -> isize;
     fn GetLastError() -> u32;
+    fn GetSystemMetrics(index: i32) -> i32;
+    fn SystemParametersInfoW(action: u32, param: u32, data: *mut WorkRect, ini: u32) -> i32;
+}
+
+#[repr(C)]
+struct WorkRect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+/// 主屏可用区域（扣掉任务栏）；拿不到就退回整屏
+fn work_area() -> (i32, i32, i32, i32) {
+    let sw = unsafe { GetSystemMetrics(0) }.max(1);
+    let sh = unsafe { GetSystemMetrics(1) }.max(1);
+    let mut r = WorkRect {
+        left: 0,
+        top: 0,
+        right: sw,
+        bottom: sh,
+    };
+    // SPI_GETWORKAREA = 0x0030
+    let ok = unsafe { SystemParametersInfoW(0x0030, 0, &mut r, 0) } != 0;
+    if ok && r.right > r.left && r.bottom > r.top {
+        (r.left, r.top, r.right.min(sw), r.bottom.min(sh))
+    } else {
+        (0, 0, sw, sh)
+    }
 }
 
 #[link(name = "user32")]
@@ -262,15 +291,13 @@ fn set_click_through_enabled(state: tauri::State<'_, Mutex<HitState>>, enabled: 
 
 /// 把窗口摆回主屏右下角
 fn park_bottom_right(window: &WebviewWindow) {
-    let Ok(Some(monitor)) = window.primary_monitor() else {
-        return;
-    };
     let Ok(size) = window.outer_size() else { return };
     let scale = window.scale_factor().unwrap_or(1.0);
     let gap = (16.0 * scale) as i32;
-    let x = monitor.position().x + monitor.size().width as i32 - size.width as i32 - gap;
-    let y = monitor.position().y + monitor.size().height as i32 - size.height as i32 - gap * 3;
-    let _ = window.set_position(PhysicalPosition::new(x, y.max(0)));
+    let (wl, wt, wr, wb) = work_area();
+    let x = wr - size.width as i32 - gap;
+    let y = wb - size.height as i32 - gap * 3;
+    let _ = window.set_position(PhysicalPosition::new(x.max(wl), y.max(wt)));
 }
 
 /// 摆件位置的存档文件：只记「右下角那个点」，收起 / 展开都不会漂
@@ -300,31 +327,27 @@ fn save_anchor(app: &AppHandle, x: i32, y: i32) {
     let _ = std::fs::write(path, body.to_string());
 }
 
-/// 上次停在哪就还摆在哪；第一次启动（或存档越界）走右下角
+/// 上次停在哪就还摆在哪；存档越界（换过显示器 / 改过分辨率）就钳回屏幕内
 fn restore_placement(app: &AppHandle, window: &WebviewWindow) {
     let Some((ax, ay)) = load_anchor(app) else {
         park_bottom_right(window);
         return;
     };
     let Ok(size) = window.outer_size() else { return };
-    let Ok(Some(monitor)) = window.primary_monitor() else {
-        park_bottom_right(window);
-        return;
-    };
     let scale = window.scale_factor().unwrap_or(1.0);
     let margin = (8.0 * scale) as i32;
-    let left = monitor.position().x + margin;
-    let top = monitor.position().y + margin;
-    let right = monitor.position().x + monitor.size().width as i32;
-    let bottom = monitor.position().y + monitor.size().height as i32;
-    if ax < left || ay < top || ax > right || ay > bottom {
-        park_bottom_right(window);
-        return;
-    }
-    let _ = window.set_position(PhysicalPosition::new(
-        ax - size.width as i32,
-        (ay - size.height as i32).max(0),
-    ));
+    // 以工作区（扣掉任务栏）为准，monitor.size() 在某些缩放下会大于可绘制区域
+    let (wl, wt, wr, wb) = work_area();
+    let left = wl + margin;
+    let top = wt + margin;
+    let right = wr;
+    let bottom = wb;
+    let max_x = (right - size.width as i32).max(left);
+    let max_y = (bottom - size.height as i32).max(top);
+    // 不再「越界就扔回右下角」，而是把窗口左上角钳进可见范围，保留用户大致的位置
+    let x = (ax - size.width as i32).clamp(left, max_x);
+    let y = (ay - size.height as i32).clamp(top, max_y);
+    let _ = window.set_position(PhysicalPosition::new(x, y));
 }
 
 fn toggle_visibility(window: &WebviewWindow) {
