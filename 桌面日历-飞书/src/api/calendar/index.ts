@@ -2,6 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   CalendarEvent,
   CreateEventRequest,
+  DayStyle,
+  DayStyleColor,
   DeleteEventResponse,
   EventScope,
   UpdateEventRequest,
@@ -16,6 +18,7 @@ const API_BASE = import.meta.env.VITE_API_BASE ?? 'http://127.0.0.1:3101';
 
 export const CALENDAR_EVENTS_KEY = 'calendar-events';
 export const CALENDAR_PENDING_KEY = 'calendar-pending';
+export const CALENDAR_DAY_STYLES_KEY = 'calendar-day-styles';
 
 export interface CalendarEventsResult {
   items: CalendarEvent[];
@@ -110,6 +113,27 @@ export const deleteEvent = (id: string): Promise<DeleteEventResponse> =>
     method: 'DELETE',
   });
 
+/* ── 日期背景 ── */
+
+export const fetchDayStyles = async (): Promise<DayStyle[]> => {
+  const data = await request<{ items: DayStyle[] }>('/api/calendar/day-styles');
+  return data.items ?? [];
+};
+
+export const setDayStyle = (
+  date: string,
+  color: DayStyleColor,
+): Promise<DayStyle> =>
+  request<DayStyle>('/api/calendar/day-styles', {
+    method: 'PUT',
+    body: JSON.stringify({ date, color }),
+  });
+
+export const clearDayStyle = (date: string): Promise<{ success: boolean }> =>
+  request<{ success: boolean }>(`/api/calendar/day-styles/${date}`, {
+    method: 'DELETE',
+  });
+
 export const useCalendarEvents = (
   year: number,
   month: number,
@@ -127,6 +151,13 @@ export const usePendingEvents = () =>
     queryFn: fetchPendingCount,
     retry: false,
     refetchInterval: 60_000,
+  });
+
+export const useDayStyles = () =>
+  useQuery({
+    queryKey: [CALENDAR_DAY_STYLES_KEY],
+    queryFn: fetchDayStyles,
+    retry: false,
   });
 
 const useInvalidateCalendar = (): (() => void) => {
@@ -159,6 +190,32 @@ export const useDeleteEvent = () => {
   const invalidate = useInvalidateCalendar();
   return useMutation({
     mutationFn: deleteEvent,
+    retry: false,
+    onSuccess: invalidate,
+  });
+};
+
+const useInvalidateDayStyles = (): (() => void) => {
+  const queryClient = useQueryClient();
+  return () => {
+    void queryClient.invalidateQueries({ queryKey: [CALENDAR_DAY_STYLES_KEY] });
+  };
+};
+
+export const useSetDayStyle = () => {
+  const invalidate = useInvalidateDayStyles();
+  return useMutation({
+    mutationFn: ({ date, color }: { date: string; color: DayStyleColor }) =>
+      setDayStyle(date, color),
+    retry: false,
+    onSuccess: invalidate,
+  });
+};
+
+export const useClearDayStyle = () => {
+  const invalidate = useInvalidateDayStyles();
+  return useMutation({
+    mutationFn: clearDayStyle,
     retry: false,
     onSuccess: invalidate,
   });

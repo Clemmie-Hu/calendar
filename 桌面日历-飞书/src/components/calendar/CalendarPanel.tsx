@@ -1,16 +1,26 @@
 import React, { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
-import type { CalendarEvent } from '@/types';
+import { toast } from 'sonner';
+import type { CalendarEvent, DayStyleColor } from '@/types';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useCalendarEvents } from '@/api/calendar';
+import {
+  getCalendarErrorMessage,
+  useCalendarEvents,
+  useClearDayStyle,
+  useDayStyles,
+  useSetDayStyle,
+} from '@/api/calendar';
+import { logger } from '@/lib/logger';
 import MonthGrid from './MonthGrid';
 import DayDetail from './DayDetail';
 import EventForm from './EventForm';
 import {
+  DAY_STYLE_LABELS,
   formatDateKey,
   formatMonthLabel,
   getTodayKey,
+  resolveDayStyle,
   startOfMonth,
 } from './calendar-utils';
 
@@ -55,6 +65,47 @@ const CalendarPanel: React.FC<CalendarPanelProps> = ({ open, onClose }) => {
   const events = useMemo(() => data?.items ?? [], [data]);
   const forbidden = data?.forbidden === true;
   const title = PANEL_TITLE;
+
+  const { data: dayStyles = [] } = useDayStyles();
+  const setDayStyle = useSetDayStyle();
+  const clearDayStyle = useClearDayStyle();
+  const selectedStyle = selectedDateKey
+    ? resolveDayStyle(dayStyles, selectedDateKey)
+    : null;
+
+  const handleSelectDate = (dateKey: string): void => {
+    // 点同一天再点一次收起详情；点别的日期直接换过去
+    setSelectedDateKey((current) => (current === dateKey ? null : dateKey));
+  };
+
+  const handleSetStyle = (dateKey: string, color: DayStyleColor): void => {
+    setDayStyle.mutate(
+      { date: dateKey, color },
+      {
+        onSuccess: () => {
+          toast.success(
+            `已设置为${DAY_STYLE_LABELS[color]}色背景，往后两个月同一号数会逐月变淡`,
+          );
+        },
+        onError: (error: unknown) => {
+          logger.error('设置日期背景失败', error);
+          toast.error(getCalendarErrorMessage(error, '设置背景失败，请稍后重试'));
+        },
+      },
+    );
+  };
+
+  const handleClearStyle = (dateKey: string): void => {
+    clearDayStyle.mutate(dateKey, {
+      onSuccess: () => {
+        toast.success('已清除这一天的背景');
+      },
+      onError: (error: unknown) => {
+        logger.error('清除日期背景失败', error);
+        toast.error(getCalendarErrorMessage(error, '清除背景失败，请稍后重试'));
+      },
+    });
+  };
 
   const defaultDateKey =
     selectedDateKey ??
@@ -198,9 +249,10 @@ const CalendarPanel: React.FC<CalendarPanelProps> = ({ open, onClose }) => {
                     year={year}
                     month={month}
                     events={events}
+                    dayStyles={dayStyles}
                     selectedDateKey={selectedDateKey}
                     todayKey={todayKey}
-                    onSelectDate={setSelectedDateKey}
+                    onSelectDate={handleSelectDate}
                   />
                 </div>
                 {events.length === 0 && (
@@ -233,6 +285,10 @@ const CalendarPanel: React.FC<CalendarPanelProps> = ({ open, onClose }) => {
               dateKey={selectedDateKey}
               events={events}
               todayKey={todayKey}
+              dayStyle={selectedStyle}
+              onSetStyle={handleSetStyle}
+              onClearStyle={handleClearStyle}
+              stylePending={setDayStyle.isPending || clearDayStyle.isPending}
               onEdit={handleEdit}
               onCreate={() => {
                 setSelectedDateKey(selectedDateKey);

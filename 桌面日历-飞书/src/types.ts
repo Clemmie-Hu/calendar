@@ -60,3 +60,27 @@ export interface UpdateEventRequest {
 export type CreateEventResponse = CalendarEvent;
 export type UpdateEventResponse = CalendarEvent;
 export type DeleteEventResponse = { success: boolean };
+
+/** 日期背景可选的底色（存语义 key，具体色值在前端调色板里） */
+export const DAY_STYLE_COLORS = [
+  'red',
+  'orange',
+  'amber',
+  'green',
+  'teal',
+  'blue',
+  'violet',
+  'gray',
+] as const;
+export type DayStyleColor = (typeof DAY_STYLE_COLORS)[number];
+export const isDayStyleColor = (v: string): v is DayStyleColor =>
+  (DAY_STYLE_COLORS as readonly string[]).includes(v);
+
+/** 一条日期背景：给 styleDate 这天上了底色，之后每月同一天号续色并逐月变淡 */
+export interface DayStyle {
+  id: string;
+  /** YYYY-MM-DD，用户当时设置的那一天 */
+  styleDate: string;
+  color: DayStyleColor;
+  createdAt?: string;
+}

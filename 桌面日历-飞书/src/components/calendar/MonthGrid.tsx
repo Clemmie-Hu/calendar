@@ -1,11 +1,13 @@
 import React, { useMemo } from 'react';
-import type { CalendarEvent } from '@/types';
+import type { CalendarEvent, DayStyle } from '@/types';
 import { cn } from '@/lib/utils';
 import {
   WEEKDAY_LABELS,
   buildMonthCells,
+  dayStyleToCss,
   getEventStatusColor,
   groupEventsByDate,
+  resolveDayStyle,
   sortEventsUndoneFirst,
 } from './calendar-utils';
 
@@ -13,6 +15,7 @@ interface MonthGridProps {
   year: number;
   month: number;
   events: CalendarEvent[];
+  dayStyles: DayStyle[];
   selectedDateKey: string | null;
   todayKey: string;
   onSelectDate: (dateKey: string) => void;
@@ -24,6 +27,7 @@ const MonthGrid: React.FC<MonthGridProps> = ({
   year,
   month,
   events,
+  dayStyles,
   selectedDateKey,
   todayKey,
   onSelectDate,
@@ -72,12 +76,17 @@ const MonthGrid: React.FC<MonthGridProps> = ({
               const isToday = cell.dateKey === todayKey;
               const isSelected = cell.dateKey === selectedDateKey;
               const hiddenCount = dayEvents.length - MAX_VISIBLE_EVENTS;
+              const dayStyle = resolveDayStyle(dayStyles, cell.dateKey);
+              const backgroundStyle = dayStyle
+                ? { backgroundColor: dayStyleToCss(dayStyle) }
+                : undefined;
 
               if (!cell.inMonth) {
                 return (
                   <div
                     key={cell.dateKey}
                     aria-hidden="true"
+                    style={backgroundStyle}
                     className="flex min-h-[48px] flex-col rounded-lg border border-border/40 bg-muted/20 p-1.5 text-muted-foreground/40"
                   >
                     <span className="tnum text-base font-semibold">
@@ -94,11 +103,13 @@ const MonthGrid: React.FC<MonthGridProps> = ({
                   aria-pressed={isSelected}
                   aria-label={`${cell.dateKey} 日程`}
                   onClick={() => onSelectDate(cell.dateKey)}
+                  style={backgroundStyle}
                   className={cn(
-                    'flex min-h-[48px] flex-col gap-0.5 rounded-lg border border-border/40 p-1.5 text-left transition-colors',
-                    'hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-                    isToday && 'border-primary bg-primary/5',
-                    isSelected && 'border-primary bg-accent',
+                    'flex min-h-[48px] flex-col gap-0.5 rounded-lg border border-border/40 p-1.5 text-left transition-[filter,box-shadow]',
+                    'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                    dayStyle ? 'hover:brightness-95' : 'hover:bg-accent',
+                    isToday && 'border-primary',
+                    isSelected && 'border-primary ring-2 ring-primary/40',
                   )}
                 >
                   <span className="flex items-baseline justify-between gap-1">

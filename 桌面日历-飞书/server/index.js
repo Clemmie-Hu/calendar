@@ -89,6 +89,19 @@ CREATE TABLE IF NOT EXISTS feishu_pending (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_feishu_pending_msg ON feishu_pending (message_id);
 CREATE INDEX IF NOT EXISTS idx_feishu_pending_status ON feishu_pending (user_id, status);
+
+-- 日期背景：给某一天上个底色，之后每月同一天号自动续色并逐月变淡
+CREATE TABLE IF NOT EXISTS calendar_day_styles (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id text NOT NULL DEFAULT 'local',
+  style_date date NOT NULL,
+  color text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (user_id, style_date)
+);
+CREATE INDEX IF NOT EXISTS idx_calendar_day_styles_date
+  ON calendar_day_styles (user_id, style_date);
 `;
 
 const SELECT_FIELDS = `
@@ -177,6 +190,86 @@ app.get('/api/calendar/pending-summary', async (_req, res) => {
   } catch (error) {
     console.error('[pending] 查询失败', error);
     fail(res, 500, 'QUERY_FAILED', '读取未完成数量失败');
+  }
+});
+
+const DAY_STYLE_COLORS = [
+  'red',
+  'orange',
+  'amber',
+  'green',
+  'teal',
+  'blue',
+  'violet',
+  'gray',
+];
+
+const DAY_STYLE_FIELDS = `
+  id,
+  to_char(style_date, 'YYYY-MM-DD') AS style_date,
+  color,
+  to_char(created_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD"T"HH24:MI:SS') AS created_at
+`;
+
+const toDayStyle = (row) => ({
+  id: row.id,
+  styleDate: row.style_date,
+  color: row.color,
+  createdAt: row.created_at,
+});
+
+// 日期背景全量返回：数据量是个位数，前端按月投影衰减，不必按月份过滤
+app.get('/api/calendar/day-styles', async (_req, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT ${DAY_STYLE_FIELDS} FROM calendar_day_styles
+        WHERE user_id = $1 ORDER BY style_date ASC`,
+      [CONFIG.userId],
+    );
+    res.json({ items: rows.map(toDayStyle) });
+  } catch (error) {
+    console.error('[day-styles] 查询失败', error);
+    fail(res, 500, 'QUERY_FAILED', '读取日期背景失败');
+  }
+});
+
+app.put('/api/calendar/day-styles', async (req, res) => {
+  const date = String(req.body?.date ?? '');
+  const color = String(req.body?.color ?? '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date))
+    return fail(res, 400, 'INVALID_DATE', '日期格式应为 YYYY-MM-DD');
+  if (!DAY_STYLE_COLORS.includes(color))
+    return fail(res, 400, 'INVALID_COLOR', '不支持的颜色');
+
+  try {
+    const { rows } = await pool.query(
+      `INSERT INTO calendar_day_styles (user_id, style_date, color)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (user_id, style_date)
+       DO UPDATE SET color = EXCLUDED.color, updated_at = now()
+       RETURNING ${DAY_STYLE_FIELDS}`,
+      [CONFIG.userId, date, color],
+    );
+    res.json(toDayStyle(rows[0]));
+  } catch (error) {
+    console.error('[day-styles] 写入失败', error);
+    fail(res, 500, 'SAVE_FAILED', '保存日期背景失败');
+  }
+});
+
+app.delete('/api/calendar/day-styles/:date', async (req, res) => {
+  const date = String(req.params.date ?? '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date))
+    return fail(res, 400, 'INVALID_DATE', '日期格式应为 YYYY-MM-DD');
+  try {
+    await pool.query(
+      'DELETE FROM calendar_day_styles WHERE user_id = $1 AND style_date = $2',
+      [CONFIG.userId, date],
+    );
+    res.json({ success: true });
+  } catch (error) {
+    console.error('[day-styles] 删除失败', error);
+    fail(res, 500, 'DELETE_FAILED', '清除日期背景失败');
   }
 });
 

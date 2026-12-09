@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Check, MessageSquare, Pencil, Plus, Trash2, Undo2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { invoke } from '@tauri-apps/api/core';
-import type { CalendarEvent } from '@/types';
+import { DAY_STYLE_COLORS, type CalendarEvent, type DayStyleColor } from '@/types';
 import { logger } from '@/lib/logger';
 import { Button } from '@/components/ui/button';
 import { Image } from '@/components/ui/image';
@@ -12,12 +12,23 @@ import {
   useUpdateEvent,
   getCalendarErrorMessage,
 } from '@/api/calendar';
-import { formatCreatedAt, formatDayLabel, sortEventsUndoneFirst } from './calendar-utils';
+import {
+  DAY_STYLE_LABELS,
+  DAY_STYLE_PALETTE,
+  formatCreatedAt,
+  formatDayLabel,
+  sortEventsUndoneFirst,
+  type ResolvedDayStyle,
+} from './calendar-utils';
 
 interface DayDetailProps {
   dateKey: string;
   events: CalendarEvent[];
   todayKey: string;
+  dayStyle: ResolvedDayStyle | null;
+  onSetStyle: (dateKey: string, color: DayStyleColor) => void;
+  onClearStyle: (dateKey: string) => void;
+  stylePending: boolean;
   onEdit: (event: CalendarEvent) => void;
   onCreate: (dateKey: string) => void;
 }
@@ -26,6 +37,10 @@ const DayDetail: React.FC<DayDetailProps> = ({
   dateKey,
   events,
   todayKey,
+  dayStyle,
+  onSetStyle,
+  onClearStyle,
+  stylePending,
   onEdit,
   onCreate,
 }) => {
@@ -89,6 +104,47 @@ const DayDetail: React.FC<DayDetailProps> = ({
           <Plus />
           添加
         </Button>
+      </div>
+
+      <div className="border-b px-4 py-2.5">
+        <div className="flex items-center gap-1.5">
+          <span className="mr-0.5 shrink-0 text-xs text-muted-foreground">
+            背景
+          </span>
+          {DAY_STYLE_COLORS.map((color: DayStyleColor) => (
+            <button
+              key={color}
+              type="button"
+              title={`设置为${DAY_STYLE_LABELS[color]}色背景`}
+              aria-label={`设置${DAY_STYLE_LABELS[color]}色背景`}
+              aria-pressed={dayStyle?.color === color}
+              disabled={stylePending}
+              onClick={() => onSetStyle(dateKey, color)}
+              className={cn(
+                'size-5 shrink-0 rounded-full border border-border/60 transition-transform hover:scale-110 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50',
+                dayStyle?.color === color && 'ring-2 ring-foreground/40 ring-offset-1',
+              )}
+              style={{ backgroundColor: `rgb(${DAY_STYLE_PALETTE[color]})` }}
+            />
+          ))}
+          {dayStyle && (
+            <button
+              type="button"
+              disabled={stylePending}
+              onClick={() => onClearStyle(dateKey)}
+              className="ml-auto shrink-0 text-xs text-muted-foreground underline-offset-2 hover:underline disabled:opacity-50"
+            >
+              清除
+            </button>
+          )}
+        </div>
+        <p className="mt-1.5 text-[11px] leading-4 text-muted-foreground">
+          {dayStyle
+            ? dayStyle.monthsAfter === 0
+              ? '设置后，往后两个月同一号数会接着显示，颜色逐月变淡'
+              : `延续自 ${dayStyle.styleDate} 的背景，第 3 个月后不再显示`
+            : '给这天选个底色，之后每月同一号数自动续色并逐月变淡'}
+        </p>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
