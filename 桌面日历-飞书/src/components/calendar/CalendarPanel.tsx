@@ -29,7 +29,7 @@ export interface CalendarPanelProps {
   onClose: () => void;
 }
 
-const PANEL_TITLE: string = '我的日历';
+const PANEL_TITLE: string = '工作加油哇';
 const EMPTY_HINT: string = '这个月还没有日程，先写一件想做的事吧';
 
 const MonthGridSkeleton: React.FC = () => (
