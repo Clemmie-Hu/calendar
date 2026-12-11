@@ -362,6 +362,28 @@ fn toggle_visibility(window: &WebviewWindow) {
     }
 }
 
+/// 别的程序也有置顶窗口，谁后置顶谁在上面；定时把桌宠重新钉回最上层，
+/// 否则它会被盖住 —— 任务管理器里进程还在，桌面上却看不见
+fn spawn_topmost_keeper(app: AppHandle) {
+    thread::spawn(move || loop {
+        thread::sleep(Duration::from_secs(15));
+        let Some(window) = app.get_webview_window("main") else {
+            continue;
+        };
+        if !matches!(window.is_visible(), Ok(true)) {
+            continue;
+        }
+        // 走 Win32 而不是 set_always_on_top：tao 会缓存置顶状态，
+        // 被外部改动后它认为「没变化」直接跳过，钉不回来
+        if let Ok(hwnd) = window.hwnd() {
+            unsafe {
+                // HWND_TOPMOST = -1，SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE = 0x13
+                SetWindowPos(hwnd.0 as isize, -1, 0, 0, 0, 0, 0x13);
+            }
+        }
+    });
+}
+
 /// 光标轮询：鼠标不在宠物身上时让窗口对鼠标透明，摆件不会挡住桌面图标；
 /// 顺带在宠物身上按下鼠标左键时直接发起拖动（不依赖 WebView 的 pointerdown，
 /// 窗口第一次被点只是激活、页面收不到事件，靠 JS 会「拖不动」）
@@ -607,6 +629,7 @@ fn main() {
             if let Some(window) = app.get_webview_window("main") {
                 restore_placement(&handle, &window);
             }
+            spawn_topmost_keeper(handle.clone());
             spawn_hit_test(handle);
             // 先把本机后端拉起来，再登记开机自启（路径就是当前 exe，重复登记无副作用）
             ensure_backend();
