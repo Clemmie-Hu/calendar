@@ -1,6 +1,8 @@
 import React, { useMemo } from 'react';
 import type { CalendarEvent, DayStyle } from '@/types';
 import { cn } from '@/lib/utils';
+import HolidayFlower from './HolidayFlower';
+import { HOLIDAY_META, getHolidayOf, isHolidayFirstDay, isMakeupWorkday } from './holidays';
 import {
   WEEKDAY_LABELS,
   buildMonthCells,
@@ -77,9 +79,16 @@ const MonthGrid: React.FC<MonthGridProps> = ({
               const isSelected = cell.dateKey === selectedDateKey;
               const hiddenCount = dayEvents.length - MAX_VISIBLE_EVENTS;
               const dayStyle = resolveDayStyle(dayStyles, cell.dateKey);
+              const holiday = getHolidayOf(cell.dateKey);
+              const holidayMeta = holiday ? HOLIDAY_META[holiday.key] : null;
+              const showHolidayName = holiday ? isHolidayFirstDay(holiday, cell.dateKey) : false;
+              const makeupWorkday = !holiday && isMakeupWorkday(cell.dateKey);
+              // 用户手动设的底色优先；没设过时，节假日给一层同色的极淡底
               const backgroundStyle = dayStyle
                 ? { backgroundColor: dayStyleToCss(dayStyle) }
-                : undefined;
+                : holidayMeta
+                  ? { backgroundColor: `${holidayMeta.color}12` }
+                  : undefined;
 
               if (!cell.inMonth) {
                 return (
@@ -101,27 +110,52 @@ const MonthGrid: React.FC<MonthGridProps> = ({
                   key={cell.dateKey}
                   type="button"
                   aria-pressed={isSelected}
-                  aria-label={`${cell.dateKey} 日程`}
+                  aria-label={`${cell.dateKey}${holidayMeta ? ` ${holidayMeta.name}` : ''} 日程`}
                   onClick={() => onSelectDate(cell.dateKey)}
                   style={backgroundStyle}
                   className={cn(
-                    'flex min-h-[48px] flex-col gap-0.5 rounded-lg border border-border/40 p-1.5 text-left transition-[filter,box-shadow]',
+                    'relative flex min-h-[48px] flex-col gap-0.5 overflow-hidden rounded-lg border border-border/40 p-1.5 text-left transition-[filter,box-shadow]',
                     'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-                    dayStyle ? 'hover:brightness-95' : 'hover:bg-accent',
+                    dayStyle || holidayMeta ? 'hover:brightness-95' : 'hover:bg-accent',
                     isToday && 'border-primary',
                     isSelected && 'border-primary ring-2 ring-primary/40',
                   )}
                 >
-                  <span className="flex items-baseline justify-between gap-1">
+                  {holidayMeta && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -right-4 -bottom-4 size-[76px] opacity-[0.17]"
+                      style={{ color: holidayMeta.color }}
+                    >
+                      <HolidayFlower holiday={holidayMeta.key} />
+                    </span>
+                  )}
+                  <span className="relative flex items-baseline justify-between gap-1">
                     <span
                       className={cn(
                         'tnum text-base font-semibold leading-none',
-                        isToday ? 'text-primary' : 'text-foreground',
+                        isToday ? 'text-primary' : holidayMeta ? '' : 'text-foreground',
                       )}
+                      style={holidayMeta && !isToday ? { color: holidayMeta.text } : undefined}
                     >
                       {cell.day}
                     </span>
-                    {cell.lunar.jieqi ? (
+                    {showHolidayName && holidayMeta ? (
+                      <span
+                        className="truncate text-xs font-semibold"
+                        style={{ color: holidayMeta.text }}
+                        title={`${holidayMeta.name} ${holiday?.start} 至 ${holiday?.end}`}
+                      >
+                        {holidayMeta.name}
+                      </span>
+                    ) : makeupWorkday ? (
+                      <span
+                        className="truncate text-xs text-muted-foreground/70"
+                        title="调休上班"
+                      >
+                        班
+                      </span>
+                    ) : cell.lunar.jieqi ? (
                       <span className="truncate text-xs font-bold text-primary">
                         {cell.lunar.jieqi}
                       </span>
@@ -132,7 +166,7 @@ const MonthGrid: React.FC<MonthGridProps> = ({
                     )}
                   </span>
                   {dayEvents.length > 0 && (
-                    <div className="mt-auto flex flex-col gap-0.5">
+                    <div className="relative mt-auto flex flex-col gap-0.5">
                       {visibleEvents.map((event) => (
                         <span
                           key={event.id}
